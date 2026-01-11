@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Smart Workout Log</title>
+
+<!-- Chart.js -->
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+<!-- PWA Manifest & Icons -->
+<link rel="manifest" href="manifest.json">
+<link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
+<link rel="icon" type="image/png" sizes="512x512" href="icon-512.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="theme-color" content="#111111">
+
+<style>
+body { margin:0; font-family:-apple-system,BlinkMacSystemFont,sans-serif; background:#f2f2f7; }
+header { background:#111; color:#fff; padding:15px; text-align:center; font-size:18px; position:sticky; top:0; }
+.container { padding:15px; }
+input, button, select { width:100%; padding:14px; margin-bottom:10px; font-size:16px; border-radius:10px; border:1px solid #ccc; }
+button { background:#007aff; color:white; font-weight:bold; border:none; cursor:pointer; }
+.card { background:white; border-radius:14px; padding:12px; margin-bottom:12px; box-shadow:0 2px 6px rgba(0,0,0,0.08); }
+.tabs { display:flex; gap:10px; margin-bottom:10px; }
+.tab { flex:1; padding:12px; background:#e5e5ea; border-radius:10px; text-align:center; font-weight:bold; }
+.tab.active { background:#007aff; color:white; }
+canvas { margin-top:15px; }
+#log input { width:100%; margin-bottom:5px; padding:8px; font-size:14px; border-radius:8px; border:1px solid #ccc; }
+#log button { padding:6px 12px; font-size:14px; border-radius:8px; cursor:pointer; margin-bottom:5px; }
+</style>
+</head>
+
+<body>
+<header>Hallwaysfit Workout Log</header>
+
+<div class="container">
+  <div class="tabs">
+    <div class="tab active" onclick="switchTab(this,'logTab')">Log</div>
+    <div class="tab" onclick="switchTab(this,'chartsTab')">Charts</div>
+    <div class="tab" onclick="switchTab(this,'summaryTab')">Weekly</div>
+  </div>
+
+  <!-- LOG TAB -->
+  <div id="logTab">
+    <input id="exercise" placeholder="Exercise" />
+    <input id="sets" type="number" placeholder="Sets" />
+    <input id="reps" type="number" placeholder="Reps" />
+    <input id="weight" type="number" placeholder="Weight (lbs)" />
+    <button onclick="addWorkout()">Log Workout</button>
+    <div id="log"></div>
+  </div>
+
+  <!-- CHARTS TAB -->
+  <div id="chartsTab" style="display:none;">
+    <select id="exerciseFilter" onchange="renderCharts()"></select>
+    <div class="card">
+      <strong>Strength Progress</strong>
+      <canvas id="strengthChart"></canvas>
+    </div>
+    <div class="card">
+      <strong>Training Volume</strong>
+      <canvas id="volumeChart"></canvas>
+    </div>
+  </div>
+
+  <!-- WEEKLY TAB -->
+  <div id="summaryTab" style="display:none;">
+    <div class="card" id="weeklySummary"></div>
+  </div>
+</div>
+
+<script>
+let workouts = JSON.parse(localStorage.getItem("workouts")) || [];
+let strengthChart, volumeChart;
+
+renderAll();
+
+// =================== TAB SWITCH ===================
+function switchTab(el, tabId){
+  document.querySelectorAll(".tab").forEach(t=>t.classList.remove("active"));
+  el.classList.add("active");
+  ["logTab","chartsTab","summaryTab"].forEach(id=>document.getElementById(id).style.display=id===tabId?"block":"none");
+  if(tabId==="summaryTab") renderWeeklySummary();
+}
+
+// =================== ADD WORKOUT ===================
+function addWorkout(){
+  const ex=document.getElementById("exercise").value;
+  const sets=+document.getElementById("sets").value;
+  const reps=+document.getElementById("reps").value;
+  const weight=+document.getElementById("weight").value;
+  if(!ex||sets<=0||reps<=0||weight<=0){alert("Fill all fields correctly"); return;}
+  workouts.push({date:new Date().toISOString().split("T")[0],exercise:ex,sets,reps,weight});
+  localStorage.setItem("workouts",JSON.stringify(workouts));
+  document.getElementById("exercise").value="";
+  document.getElementById("sets").value="";
+  document.getElementById("reps").value="";
+  document.getElementById("weight").value="";
+  renderAll();
+}
+
+// =================== RENDER LOG WITH INLINE EDIT ===================
+function renderLog(){
+  const log=document.getElementById("log");
+  log.innerHTML="";
+  workouts.slice().reverse().forEach((w,i)=>{
+    const index=workouts.length-1-i;
+    log.innerHTML+=`
+      <div class="card" id="card-${index}">
+        <div id="display-${index}">
+          <strong>${w.exercise}</strong><br>
+          ${w.sets} × ${w.reps} @ ${w.weight} lbs<br>
+          Volume: ${w.sets*w.reps*w.weight}<br>
+          <small>${w.date}</small><br><br>
+          <button onclick="enableEdit(${index})" style="margin-right:10px;">✏️ Edit</button>
+          <button onclick="deleteWorkout(${index})">🗑️ Delete</button>
+        </div>
+        <div id="edit-${index}" style="display:none;">
+          <input type="text" id="edit-exercise-${index}" value="${w.exercise}" />
+          <input type="number" id="edit-sets-${index}" value="${w.sets}" />
+          <input type="number" id="edit-reps-${index}" value="${w.reps}" />
+          <input type="number" id="edit-weight-${index}" value="${w.weight}" />
+          <button onclick="saveEdit(${index})" style="margin-right:10px;">💾 Save</button>
+          <button onclick="cancelEdit(${index})">❌ Cancel</button>
+        </div>
+      </div>
+    `;
+  });
+}
+
+// =================== INLINE EDIT FUNCTIONS ===================
+function enableEdit(index){
+  document.getElementById(`display-${index}`).style.display="none";
+  document.getElementById(`edit-${index}`).style.display="block";
+}
+
+function saveEdit(index){
+  const ex=document.getElementById(`edit-exercise-${index}`).value;
+  const sets=+document.getElementById(`edit-sets-${index}`).value;
+  const reps=+document.getElementById(`edit-reps-${index}`).value;
+  const weight=+document.getElementById(`edit-weight-${index}`).value;
+  if(!ex||sets<=0||reps<=0||weight<=0){alert("Fill all fields correctly"); return;}
+  workouts[index]={...workouts[index],exercise:ex,sets,reps,weight};
+  localStorage.setItem("workouts",JSON.stringify(workouts));
+  renderAll();
+}
+
+function cancelEdit(index){
+  document.getElementById(`edit-${index}`).style.display="none";
+  document.getElementById(`display-${index}`).style.display="block";
+}
+
+// =================== DELETE WORKOUT ===================
+function deleteWorkout(index){
+  if(!confirm("Are you sure you want to delete this workout?")) return;
+  workouts.splice(index,1);
+  localStorage.setItem("workouts",JSON.stringify(workouts));
+  renderAll();
+}
+
+// =================== EXERCISE FILTER ===================
+function populateExerciseFilter(){
+  const filter=document.getElementById("exerciseFilter");
+  filter.innerHTML="<option value=''>Select exercise</option>";
+  [...new Set(workouts.map(w=>w.exercise))].forEach(e=>{
+    filter.innerHTML+=`<option value="${e}">${e}</option>`;
+  });
+}
+
+// =================== RENDER CHARTS ===================
+function renderCharts(){
+  const ex=document.getElementById("exerciseFilter").value;
+  if(!ex) return;
+  const data=workouts.filter(w=>w.exercise===ex);
+  const labels=data.map(w=>w.date);
+  const weights=data.map(w=>w.weight);
+  const volumes=data.map(w=>w.sets*w.reps*w.weight);
+  if(strengthChart) strengthChart.destroy();
+  if(volumeChart) volumeChart.destroy();
+  strengthChart=new Chart(document.getElementById("strengthChart"),{type:"line",data:{labels,datasets:[{label:"Weight",data:weights,fill:false,borderColor:"#007aff"}]},options:{responsive:true}});
+  volumeChart=new Chart(document.getElementById("volumeChart"),{type:"bar",data:{labels,datasets:[{label:"Volume",data:volumes,backgroundColor:"#007aff"}]},options:{responsive:true}});
+}
+
+// =================== WEEKLY SUMMARY ===================
+function renderWeeklySummary(){
+  const now=new Date();
+  const weekAgo=new Date(); weekAgo.setDate(now.getDate()-7);
+  const week=workouts.filter(w=>new Date(w.date)>=weekAgo);
+  const totalVolume=week.reduce((sum,w)=>sum+w.sets*w.reps*w.weight,0);
+  const exCount={}; let prs=0;
+  week.forEach(w=>{
+    exCount[w.exercise]=(exCount[w.exercise]||0)+1;
+    const prev=workouts.filter(p=>p.exercise===w.exercise && new Date(p.date)<new Date(w.date));
+    if(prev.length && w.weight>Math.max(...prev.map(p=>p.weight))) prs++;
+  });
+  const topEx=Object.keys(exCount).sort((a,b)=>exCount[b]-exCount[a])[0]||"N/A";
+  document.getElementById("weeklySummary").innerHTML=`
+    <strong>This Week</strong><br><br>
+    🏋️ Workouts: ${week.length}<br>
+    📦 Total Volume: ${totalVolume}<br>
+    ⭐ Top Exercise: ${topEx}<br>
+    🔥 New PRs: ${prs}
+  `;
+}
+
+// =================== RENDER ALL ===================
+function renderAll(){
+  renderLog();
+  populateExerciseFilter();
+  renderCharts();
+}
+</script>
+
+</body>
+</html>
